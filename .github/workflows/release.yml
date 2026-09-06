@@ -16,6 +16,7 @@ jobs:
       contents: write
     env:
       RELEASE_TAG: ${{ github.ref_name }}
+      CURSEFORGE_TOKEN: ${{ secrets.CURSEFORGE_TOKEN }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -60,3 +61,16 @@ jobs:
         run: gh release create "$RELEASE_TAG" build/libs/* "build/jitpack-repository-${RELEASE_TAG}.zip" --title "$RELEASE_TAG" --generate-notes
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish to CurseForge
+        if: env.CURSEFORGE_TOKEN != ''
+        run: |
+          changelog_file="${RUNNER_TEMP}/curseforge-changelog.md"
+          : > "${changelog_file}"
+          if gh release view "${RELEASE_TAG}" --json body --jq .body > "${changelog_file}"; then
+            echo "Changelog resolved from GitHub release ${RELEASE_TAG}."
+          else
+            echo "GitHub release ${RELEASE_TAG} not found; publishing without changelog." >&2
+          fi
+          ./gradlew publishCurseForge -x spotlessCheck \
+            -Pmod_version="${RELEASE_VERSION}" \
+            "-Pcurseforge_changelog_file=${changelog_file}"
