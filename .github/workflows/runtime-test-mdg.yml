@@ -209,10 +209,71 @@ jobs:
           instance_dir="${runtime_root}/instance"
           server_dir="${runtime_root}/server"
           assets_dir="${minecraft_dir}/assets"
-          classpath="$(find "${minecraft_dir}/libraries" -type f -name '*.jar' -print | paste -sd: -):${minecraft_dir}/minecraft_server.1.12.2.jar"
+          pathing_jar="${server_dir}/runtime-test-classpath.jar"
 
           mkdir -p "${server_dir}/mods" "${server_dir}/config"
           find "${instance_dir}/mods" -maxdepth 1 -type f -name '*.jar' -exec cp {} "${server_dir}/mods/" \;
+          python3 - "${minecraft_dir}/versions/1.12.2-Cleanroom-${CLEANROOM_VERSION}/1.12.2-Cleanroom-${CLEANROOM_VERSION}.json" "${minecraft_dir}" "${server_dir}" "${minecraft_dir}/minecraft_server.1.12.2.jar" "${pathing_jar}" <<'PY'
+          import json
+          import os
+          import pathlib
+          import sys
+          import zipfile
+
+          profile_path, minecraft_dir, server_dir, server_jar, pathing_jar = map(pathlib.Path, sys.argv[1:])
+          profile = json.loads(profile_path.read_text(encoding='utf-8'))
+
+          def allowed(rules):
+              if not rules:
+                  return True
+              result = False
+              for rule in rules:
+                  os_name = rule.get('os', {}).get('name')
+                  if os_name is None or os_name in ('linux', 'linux-x86_64'):
+                      result = rule.get('action') == 'allow'
+              return result
+
+          classpath = []
+          seen = set()
+          for library in profile.get('libraries', []):
+              if not allowed(library.get('rules')):
+                  continue
+              library_name = library.get('name', '')
+              name_parts = library_name.split(':')
+              classifier = name_parts[3] if len(name_parts) > 3 else ''
+              if classifier.startswith('natives-'):
+                  continue
+              artifact_path = library.get('downloads', {}).get('artifact', {}).get('path')
+              if not artifact_path:
+                  continue
+              artifact = minecraft_dir / 'libraries' / artifact_path
+              if not artifact.is_file():
+                  raise SystemExit('Missing Cleanroom server library: ' + str(artifact))
+              resolved = artifact.resolve()
+              if resolved not in seen:
+                  seen.add(resolved)
+                  classpath.append(resolved)
+
+          server_jar = server_jar.resolve()
+          if not server_jar.is_file():
+              raise SystemExit('Missing Cleanroom server jar: ' + str(server_jar))
+          classpath.append(server_jar)
+          entries = [pathlib.Path(os.path.relpath(path, server_dir)).as_posix() for path in classpath]
+          if any(any(char.isspace() for char in entry) or not entry.isascii() for entry in entries):
+              raise SystemExit('Cleanroom server classpath contains a manifest-unsafe path')
+
+          value = ' '.join(entries).encode('ascii')
+          header = b'Class-Path: ' + value
+          lines = [header[:70]]
+          remaining = header[70:]
+          while remaining:
+              lines.append(b' ' + remaining[:69])
+              remaining = remaining[69:]
+          manifest = b'Manifest-Version: 1.0\r\n' + b'\r\n'.join(lines) + b'\r\n\r\n'
+          with zipfile.ZipFile(pathing_jar, 'w') as archive:
+              archive.writestr('META-INF/MANIFEST.MF', manifest)
+          print('[RuntimeTest] Wrote a manifest classpath with', len(entries), 'server libraries.')
+          PY
           printf '%s\n' \
             '# Runtime tests intentionally omit optional Fugue and Scalar patch mods.' \
             'general {' \
@@ -223,7 +284,7 @@ jobs:
 
           (
             cd "${server_dir}"
-            java -Xmx4g -XX:MaxMetaspaceSize=1g -cp "${classpath}" \
+            java -Xmx4g -XX:MaxMetaspaceSize=1g -cp "${pathing_jar}" \
               net.minecraftforge.fml.relauncher.ServerLaunchWrapper \
               --version "1.12.2-Cleanroom-${CLEANROOM_VERSION}" \
               --gameDir "${server_dir}" \
