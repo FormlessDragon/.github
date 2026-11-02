@@ -216,10 +216,13 @@ jobs:
           mkdir -p "${server_dir}/mods" "${server_dir}/config"
           find "${instance_dir}/mods" -maxdepth 1 -type f -name '*.jar' -exec cp {} "${server_dir}/mods/" \;
           python3 - "${minecraft_dir}/versions/1.12.2-Cleanroom-${CLEANROOM_VERSION}/1.12.2-Cleanroom-${CLEANROOM_VERSION}.json" "${minecraft_dir}" "${server_dir}" "${minecraft_dir}/minecraft_server.1.12.2.jar" "${pathing_jar}" <<'PY'
+          import hashlib
           import json
           import os
           import pathlib
           import sys
+          import urllib.parse
+          import urllib.request
           import zipfile
 
           profile_path, minecraft_dir, server_dir, server_jar, pathing_jar = map(pathlib.Path, sys.argv[1:])
@@ -235,6 +238,50 @@ jobs:
                       result = rule.get('action') == 'allow'
               return result
 
+          def resolve_library(library):
+              artifact = library.get('downloads', {}).get('artifact', {})
+              artifact_path = artifact.get('path') or urllib.parse.urlparse(artifact.get('url', '')).path.lstrip('/')
+              if not artifact_path:
+                  raise SystemExit('Missing artifact metadata: ' + library.get('name', '<unnamed>'))
+              target = minecraft_dir / 'libraries' / artifact_path
+              candidates = [target]
+              # The installer uses Maven coordinates, which can differ from artifact.path.
+              coordinate, _, extension = library['name'].partition('@')
+              parts = coordinate.split(':')
+              if len(parts) in (3, 4):
+                  group, name, version = parts[:3]
+                  classifier = '-' + parts[3] if len(parts) == 4 else ''
+                  filename = name + '-' + version + classifier + '.' + (extension or 'jar')
+                  candidates.append(minecraft_dir / 'libraries' / group.replace('.', '/') / name / version / filename)
+              expected_sha1 = artifact.get('sha1')
+
+              def valid(path):
+                  return path.is_file() and zipfile.is_zipfile(path) and (
+                      not expected_sha1 or hashlib.sha1(path.read_bytes()).hexdigest() == expected_sha1
+                  )
+
+              for candidate in candidates:
+                  if valid(candidate):
+                      return candidate.resolve()
+              url = artifact.get('url')
+              if not url:
+                  raise SystemExit('Missing installed library with no download URL: ' + library['name'])
+              target.parent.mkdir(parents=True, exist_ok=True)
+              temporary = target.with_name(target.name + '.part')
+              for attempt in range(3):
+                  try:
+                      with urllib.request.urlopen(url, timeout=60) as response:
+                          temporary.write_bytes(response.read())
+                      if not valid(temporary):
+                          raise RuntimeError('Invalid JAR or SHA-1 mismatch: ' + library['name'])
+                      temporary.replace(target)
+                      return target.resolve()
+                  except Exception:
+                      if attempt == 2:
+                          raise
+                  finally:
+                      temporary.unlink(missing_ok=True)
+
           classpath = []
           seen = set()
           for library in profile.get('libraries', []):
@@ -245,13 +292,9 @@ jobs:
               classifier = name_parts[3] if len(name_parts) > 3 else ''
               if classifier.startswith('natives-'):
                   continue
-              artifact_path = library.get('downloads', {}).get('artifact', {}).get('path')
-              if not artifact_path:
+              if library.get('natives') and not library.get('downloads', {}).get('artifact'):
                   continue
-              artifact = minecraft_dir / 'libraries' / artifact_path
-              if not artifact.is_file():
-                  raise SystemExit('Missing Cleanroom server library: ' + str(artifact))
-              resolved = artifact.resolve()
+              resolved = resolve_library(library)
               if resolved not in seen:
                   seen.add(resolved)
                   classpath.append(resolved)
