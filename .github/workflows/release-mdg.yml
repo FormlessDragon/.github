@@ -19,6 +19,7 @@ jobs:
     permissions:
       contents: write
     env:
+      GRADLE_USER_HOME: ${{ github.workspace }}/.gradle
       RELEASE_TAG: ${{ github.ref_name }}
       CURSEFORGE_TOKEN: ${{ secrets.CURSEFORGE_TOKEN }}
     steps:
@@ -41,7 +42,7 @@ jobs:
           echo "Release tag: ${RELEASE_TAG}"
           echo "Release version: ${RELEASE_VERSION}"
       - name: Execute Gradle build
-        run: ./gradlew build -x spotlessCheck -Pmod_version="${RELEASE_VERSION}"
+        run: ./gradlew --build-cache build -x spotlessCheck -Pmod_version="${RELEASE_VERSION}"
       - name: Build JitPack Maven repository
         run: |
           JITPACK_GROUP="com.github.${GITHUB_REPOSITORY_OWNER}"
@@ -74,7 +75,7 @@ jobs:
           else
             echo "GitHub release ${RELEASE_TAG} not found; publishing without changelog." >&2
           fi
-          ./gradlew publishCurseForge -x spotlessCheck \
+          ./gradlew --build-cache publishCurseForge -x spotlessCheck \
             -Pmod_version="${RELEASE_VERSION}" \
             "-Pcurseforge_changelog_file=${changelog_file}"
 

@@ -13,6 +13,7 @@ permissions:
   actions: write
 
 env:
+  GRADLE_USER_HOME: ${{ github.workspace }}/.gradle
   JAVA_VERSION: 25
   CLEANROOM_VERSION: 0.6.13-alpha
   PRISM_INSTANCE_ID: cleanroom
@@ -32,7 +33,6 @@ jobs:
         uses: actions/cache@v4
         with:
           path: |
-            .gradle
             build/runtime-test/minecraft
             build/runtime-test/cleanroom-instance-template.zip
             build/runtime-test/PrismLauncher/libraries

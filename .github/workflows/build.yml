@@ -10,6 +10,8 @@ jobs:
   build:
 
     runs-on: ubuntu-latest
+    env:
+      GRADLE_USER_HOME: ${{ github.workspace }}/.gradle
 
     steps:
     - uses: actions/checkout@v6
@@ -34,7 +36,7 @@ jobs:
         echo "MOD_VERSION=${previous_tag}+${short_hash}" >> "$GITHUB_ENV"
         echo "Build version: ${previous_tag}+${short_hash}"
     - name: Execute Gradle build
-      run: ./gradlew build -x spotlessCheck -Pmod_version="${MOD_VERSION}"
+      run: ./gradlew --build-cache build -x spotlessCheck -Pmod_version="${MOD_VERSION}"
         
     - name: Upload a Build Artifact
       uses: actions/upload-artifact@v7
