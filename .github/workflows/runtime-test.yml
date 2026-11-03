@@ -14,7 +14,7 @@ permissions:
 
 env:
   JAVA_VERSION: 25
-  CLEANROOM_VERSION: 0.6.10-alpha
+  CLEANROOM_VERSION: 0.6.13-alpha
   PRISM_INSTANCE_ID: cleanroom
   PRISM_PLAYER_NAME: RuntimeTest
 
@@ -211,11 +211,11 @@ jobs:
           instance_dir="${runtime_root}/instance"
           server_dir="${runtime_root}/server"
           assets_dir="${minecraft_dir}/assets"
-          pathing_jar="${server_dir}/runtime-test-classpath.jar"
+          launcher_jar="${server_dir}/runtime-test-cleanroom.jar"
 
           mkdir -p "${server_dir}/mods" "${server_dir}/config"
           find "${instance_dir}/mods" -maxdepth 1 -type f -name '*.jar' -exec cp {} "${server_dir}/mods/" \;
-          python3 - "${minecraft_dir}/versions/1.12.2-Cleanroom-${CLEANROOM_VERSION}/1.12.2-Cleanroom-${CLEANROOM_VERSION}.json" "${minecraft_dir}" "${server_dir}" "${minecraft_dir}/minecraft_server.1.12.2.jar" "${pathing_jar}" <<'PY'
+          python3 - "${minecraft_dir}/versions/1.12.2-Cleanroom-${CLEANROOM_VERSION}/1.12.2-Cleanroom-${CLEANROOM_VERSION}.json" "${minecraft_dir}" "${server_dir}" "${minecraft_dir}/minecraft_server.1.12.2.jar" "${launcher_jar}" <<'PY'
           import hashlib
           import json
           import os
@@ -225,7 +225,7 @@ jobs:
           import urllib.request
           import zipfile
 
-          profile_path, minecraft_dir, server_dir, server_jar, pathing_jar = map(pathlib.Path, sys.argv[1:])
+          profile_path, minecraft_dir, server_dir, server_jar, launcher_jar = map(pathlib.Path, sys.argv[1:])
           profile = json.loads(profile_path.read_text(encoding='utf-8'))
 
           def allowed(rules):
@@ -284,6 +284,7 @@ jobs:
 
           classpath = []
           seen = set()
+          cleanroom_jars = set()
           for library in profile.get('libraries', []):
               if not allowed(library.get('rules')):
                   continue
@@ -295,10 +296,16 @@ jobs:
               if library.get('natives') and not library.get('downloads', {}).get('artifact'):
                   continue
               resolved = resolve_library(library)
+              if library_name.startswith('com.cleanroommc:cleanroom:'):
+                  cleanroom_jars.add(resolved)
+                  continue
               if resolved not in seen:
                   seen.add(resolved)
                   classpath.append(resolved)
 
+          if len(cleanroom_jars) != 1:
+              raise SystemExit('Expected exactly one Cleanroom library')
+          cleanroom_jar = cleanroom_jars.pop()
           server_jar = server_jar.resolve()
           if not server_jar.is_file():
               raise SystemExit('Missing Cleanroom server jar: ' + str(server_jar))
@@ -307,17 +314,33 @@ jobs:
           if any(any(char.isspace() for char in entry) or not entry.isascii() for entry in entries):
               raise SystemExit('Cleanroom server classpath contains a manifest-unsafe path')
 
-          value = ' '.join(entries).encode('ascii')
-          header = b'Class-Path: ' + value
+          header = b'Class-Path: ' + ' '.join(entries).encode('ascii')
           lines = [header[:70]]
           remaining = header[70:]
           while remaining:
               lines.append(b' ' + remaining[:69])
               remaining = remaining[69:]
-          manifest = b'Manifest-Version: 1.0\r\n' + b'\r\n'.join(lines) + b'\r\n\r\n'
-          with zipfile.ZipFile(pathing_jar, 'w') as archive:
-              archive.writestr('META-INF/MANIFEST.MF', manifest)
-          print('[RuntimeTest] Wrote a manifest classpath with', len(entries), 'server libraries.')
+
+          # ZenUtils opens java.class.path as one JAR and reads its manifest.
+          # Include Cleanroom itself so Forge also sees its @CapabilityInject fields.
+          # Rewrite only a runtime copy, preserving the installer's verified cache.
+          with zipfile.ZipFile(cleanroom_jar) as source:
+              original = source.read('META-INF/MANIFEST.MF').replace(b'\r\n', b'\n').replace(b'\r', b'\n')
+              main, _, sections = original.partition(b'\n\n')
+              attributes = []
+              skip = False
+              for line in main.split(b'\n'):
+                  if not line.startswith(b' '):
+                      skip = line.lower().startswith(b'class-path:')
+                  if not skip:
+                      attributes.append(line)
+              manifest = b'\r\n'.join(attributes + lines) + b'\r\n\r\n' + sections.replace(b'\n', b'\r\n')
+              with zipfile.ZipFile(launcher_jar, 'w') as archive:
+                  archive.writestr('META-INF/MANIFEST.MF', manifest)
+                  for item in source.infolist():
+                      if item.filename != 'META-INF/MANIFEST.MF':
+                          archive.writestr(item, source.read(item.filename))
+          print('[RuntimeTest] Wrote a Cleanroom launch JAR with', len(entries), 'manifest dependencies.')
           PY
           printf '%s\n' \
             '# Runtime tests intentionally omit optional Fugue and Scalar patch mods.' \
@@ -329,7 +352,7 @@ jobs:
 
           (
             cd "${server_dir}"
-            java -Xmx4g -XX:MaxMetaspaceSize=1g -cp "${pathing_jar}" \
+            java -Xmx4g -XX:MaxMetaspaceSize=1g -cp "${launcher_jar}" \
               net.minecraftforge.fml.relauncher.ServerLaunchWrapper \
               --version "1.12.2-Cleanroom-${CLEANROOM_VERSION}" \
               --gameDir "${server_dir}" \
