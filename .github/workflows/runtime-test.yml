@@ -42,7 +42,7 @@ jobs:
             build/runtime-test/remapped-mods
             build/runtime-test/runtime-mcp-remap.marker
             build/runtime-test/cleanroom-client-installed.marker
-          key: ${{ runner.os }}-java${{ env.JAVA_VERSION }}-gradle9.7-cleanroom${{ env.CLEANROOM_VERSION }}-mmc-client-helper4.5.1-runtime-test-${{ hashFiles('build.gradle', 'gradle.properties', 'gradle/wrapper/gradle-wrapper.properties', 'gradle/wrapper/gradle-wrapper.jar', 'gradle/scripts/**', '.github/workflows/runtime-test.yml') }}
+          key: ${{ runner.os }}-java${{ env.JAVA_VERSION }}-gradle9.7-cleanroom${{ env.CLEANROOM_VERSION }}-mmc-client-helper4.5.1-runtime-test-${{ hashFiles('build.gradle', 'gradle.properties', 'gradle/wrapper/gradle-wrapper.properties', 'gradle/wrapper/gradle-wrapper.jar', 'gradle/scripts/**', '.github/workflows/runtime-test.yml', 'development-config/**') }}
           restore-keys: |
             ${{ runner.os }}-java${{ env.JAVA_VERSION }}-gradle9.7-cleanroom${{ env.CLEANROOM_VERSION }}-mmc-client-helper4.5.1-runtime-test-
 
@@ -214,6 +214,9 @@ jobs:
           launcher_jar="${server_dir}/runtime-test-cleanroom.jar"
 
           mkdir -p "${server_dir}/mods" "${server_dir}/config"
+          if [ -d development-config ]; then
+            cp -a development-config/. "${server_dir}/config/"
+          fi
           find "${instance_dir}/mods" -maxdepth 1 -type f -name '*.jar' -exec cp {} "${server_dir}/mods/" \;
           python3 - "${minecraft_dir}/versions/1.12.2-Cleanroom-${CLEANROOM_VERSION}/1.12.2-Cleanroom-${CLEANROOM_VERSION}.json" "${minecraft_dir}" "${server_dir}" "${minecraft_dir}/minecraft_server.1.12.2.jar" "${launcher_jar}" <<'PY'
           import hashlib
@@ -497,6 +500,9 @@ jobs:
             cp -a "${runtime_root}/minecraft/assets/." "${prism_root}/assets/"
           fi
           mkdir -p "${game_dir}/config"
+          if [ -d development-config ]; then
+            cp -a development-config/. "${game_dir}/config/"
+          fi
           printf '%s\n' \
             '# Runtime tests intentionally omit optional Fugue and Scalar patch mods.' \
             'general {' \
